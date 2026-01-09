@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>排序可视化</title>
+    <link rel="stylesheet" href="styles/main.css">
+</head>
+<body>
+    <div id="app">
+        <h1>排序可视化</h1>
+        <div id="controls">
+            <label for="arraySize">数组大小:</label>
+            <input type="range" id="arraySize" min="5" max="100" value="20">
+            <label for="speed">速度:</label>
+            <input type="range" id="speed" min="1" max="100" value="50">
+            <button id="startBubbleSort">开始冒泡排序</button>
+            <button id="startSelectionSort">开始选择排序</button>
+        </div>
+        <div id="stats">
+            <p>交换次数: <span id="swapCount">0</span></p>
+            <p>比较次数: <span id="compareCount">0</span></p>
+        </div>
+        <div id="visualization"></div>
+    </div>
+    <script src="scripts/main.ts" type="module"></script>
+</body>
+</html>

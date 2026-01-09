@@ -1,0 +1,26 @@
+{
+  "name": "sorting-visualizer",
+  "version": "1.0.0",
+  "description": "A sorting visualizer that demonstrates bubble sort and selection sort algorithms with a user-friendly interface.",
+  "main": "src/scripts/main.ts",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite",
+    "serve": "vite preview"
+  },
+  "dependencies": {
+    "typescript": "^4.5.4",
+    "vite": "^2.6.4"
+  },
+  "devDependencies": {
+    "ts-loader": "^9.2.6"
+  },
+  "keywords": [
+    "sorting",
+    "visualization",
+    "bubble sort",
+    "selection sort"
+  ],
+  "author": "Your Name",
+  "license": "MIT"
+}

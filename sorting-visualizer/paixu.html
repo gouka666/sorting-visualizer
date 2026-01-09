@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>排序可视化演示</title>
+  <style>
+    body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial; margin: 0; padding: 16px; background:#f5f7fa; }
+    .top { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+    .controls { display:flex; gap:8px; align-items:center; }
+    label { font-size:14px; color:#333; margin-right:6px; }
+    select, input[type=range], button { height:32px; }
+    canvas { width:100%; height:420px; background: #ffffff; border: 1px solid #ddd; box-shadow:0 1px 3px rgba(0,0,0,0.04); }
+    .stats { margin-left: auto; display:flex; gap:12px; align-items:center; }
+    .stat { background:#fff; padding:6px 10px; border-radius:6px; border:1px solid #eee; font-weight:600; }
+    .footer { margin-top:12px; color:#666; font-size:13px; }
+    @media (max-width:600px) { .top { flex-direction:column; align-items:stretch } .stats { margin-left:0 } }
+  </style>
+</head>
+<body>
+  <h2>排序可视化（冒泡排序 / 选择排序）</h2>
+
+  <div class="footer">提示：调整数组大小与速度，点击“随机”生成新数组，点击“开始”播放动画。</div>
+
+  <div class="top">
+    <div class="controls" id="controls">
+      <label>算法</label>
+      <select id="algo">
+        <option value="bubble">冒泡排序</option>
+        <option value="selection">选择排序</option>
+      </select>
+
+      <label>排序顺序</label>
+      <select id="order">
+        <option value="asc">从小到大</option>
+        <option value="desc">从大到小</option>
+      </select>
+
+      <label>数组大小</label>
+      <input id="size" type="range" min="5" max="200" value="25" />
+      <span id="sizeVal">25</span>
+
+      <label>速度(ms)</label>
+      <input id="speed" type="range" min="10" max="700" value="300" />
+      <span id="speedVal">300</span>
+
+      <button id="start">开始</button>
+      <button id="pause">暂停</button>
+      <button id="reset">恢复原数组</button>
+      <button id="shuffle">创建新数组</button>
+    </div>
+
+    <div class="stats">
+      <div class="stat" id="comparison-count">比较: 0</div>
+      <div class="stat" id="swap-count">交换: 0</div>
+    </div>
+  </div>
+
+  <div style="margin-top:12px">
+    <canvas id="canvas"></canvas>
+  </div>
+
+  <div style="margin-top:12px">
+    <div id="comparisonPurpose" style="font-size:16px;color:#666">比较目的: —</div>
+    <div id="stepDesc" style="font-size:18px;color:#333;font-weight:bold">步骤: —</div>
+  </div>
+
+  <script>
+    // Utility delay
+    function delay(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+
+    // Sorting algorithms that call onStep(step)
+    async function bubbleSort(arr, onStep, order) {
+      let swaps = 0, comparisons = 0;
+      const n = arr.length;
+      // 不再使用内部数组副本，直接使用传入的数组
+      // 因为onStep函数会在动画完成后更新传入的数组
+      for (let pass = 0; pass < n - 1; pass++) {
+        let swapped = false;
+        for (let i = 0; i < n - 1 - pass; i++) {
+          comparisons++;
+          await onStep({ type: 'compare', indices: [i, i+1], comparisons, order });
+          const shouldSwap = order === 'asc' ? arr[i] > arr[i+1] : arr[i] < arr[i+1];
+          if (shouldSwap) {
+            // 创建交换后的数组
+            const newArr = arr.slice();
+            [newArr[i], newArr[i+1]] = [newArr[i+1], newArr[i]];
+            swaps++;
+            swapped = true;
+            await onStep({ type: 'swap', indices: [i, i+1], array: newArr, swaps, comparisons, order });
+            // 动画完成后，onStep函数会更新arr数组
+          }
+        }
+        // after each pass, last element (n-1-pass) is in final position
+        await onStep({ type: 'sorted', indices: [n-1-pass] });
+        if (!swapped) break;
+      }
+      await onStep({ type: 'done', array: arr.slice(), swaps, comparisons, order });
+      return { swaps, comparisons, sortedArray: arr };
+    }
+
+    async function selectionSort(arr, onStep, order) {
+      let swaps = 0, comparisons = 0;
+      const n = arr.length;
+      // 不再使用内部数组副本，直接使用传入的数组
+      // 因为onStep函数会在动画完成后更新传入的数组
+      for (let i = 0; i < n - 1; i++) {
+        let targetIndex = i;
+        for (let j = i + 1; j < n; j++) {
+          comparisons++;
+          await onStep({ type: 'compare', indices: [targetIndex, j], comparisons, order });
+          const shouldUpdate = order === 'asc' ? arr[j] < arr[targetIndex] : arr[j] > arr[targetIndex];
+          if (shouldUpdate) targetIndex = j;
+        }
+        if (targetIndex !== i) {
+          // 创建交换后的数组
+          const newArr = arr.slice();
+          [newArr[i], newArr[targetIndex]] = [newArr[targetIndex], newArr[i]];
+          swaps++;
+          await onStep({ type: 'swap', indices: [i, targetIndex], array: newArr, swaps, comparisons, order });
+          // 动画完成后，onStep函数会更新arr数组
+        }
+        // position i is finalized
+        await onStep({ type: 'sorted', indices: [i] });
+      }
+      await onStep({ type: 'done', array: arr.slice(), swaps, comparisons, order });
+      return { swaps, comparisons, sortedArray: arr };
+    }
+
+    // Visualizer
+    (function(){
+      const canvas = document.getElementById('canvas');
+      const ctx = canvas.getContext('2d');
+
+      const algoEl = document.getElementById('algo');
+      const sizeEl = document.getElementById('size');
+      const sizeVal = document.getElementById('sizeVal');
+      const speedEl = document.getElementById('speed');
+      const speedVal = document.getElementById('speedVal');
+      const startBtn = document.getElementById('start');
+      const pauseBtn = document.getElementById('pause');
+      const resetBtn = document.getElementById('reset');
+      const shuffleBtn = document.getElementById('shuffle');
+      const stepDescEl = document.getElementById('stepDesc');
+      const comparisonPurposeEl = document.getElementById('comparisonPurpose');
+      const compEl = document.getElementById('comparison-count');
+      const swapEl = document.getElementById('swap-count');
+      const orderEl = document.getElementById('order');
+
+      let array = [];
+      let comparisons = 0, swaps = 0;
+      let running = false;
+      let paused = false;
+      let pausePromise = null;
+      let pauseResolve = null;
+      let shouldStop = false;
+      let originalArray = null;
+      let sortedFlag = false;
+      const sortedIndices = new Set();
+
+      function waitIfPaused() {
+        if (!paused) return Promise.resolve();
+        return pausePromise;
+      }
+
+      function resizeCanvas() {
+        canvas.width = canvas.clientWidth;
+        canvas.height = canvas.clientHeight;
+        draw();
+      }
+      window.addEventListener('resize', resizeCanvas);
+
+      function generateArray(size) {
+        array = Array.from({length: size}, ()=> Math.floor(Math.random()*100)+1);
+        comparisons = 0; swaps = 0; updateStats(); stepDescEl.textContent = '步骤: —'; comparisonPurposeEl.textContent = '比较目的: —';
+        sortedIndices.clear();
+        draw();
+      }
+
+      function updateStats() {
+        compEl.textContent = '比较: ' + comparisons;
+        swapEl.textContent = '交换: ' + swaps;
+      }
+
+      function draw(highlight) {
+        const w = canvas.width, h = canvas.height;
+        ctx.clearRect(0,0,w,h);
+        if (!array || array.length===0) return;
+        const max = Math.max(...array);
+        const bw = w / array.length;
+        ctx.font = Math.max(10, Math.floor(bw * 0.35)) + 'px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        for (let i=0;i<array.length;i++){
+          const val = array[i];
+          const barH = (val / max) * (h * 0.9);
+          const x = i * bw;
+          if (sortedIndices.has(i)) {
+            ctx.fillStyle = '#2ecc71';
+          } else if (highlight && highlight.indices && highlight.indices.includes(i)) {
+            ctx.fillStyle = highlight.type === 'compare' ? '#f1c40f' : '#e74c3c';
+          } else {
+            ctx.fillStyle = '#3498db';
+          }
+          ctx.fillRect(x, h - barH, Math.max(1, bw-1), barH);
+          // draw value label above the bar
+          ctx.fillStyle = '#111';
+          ctx.fillText(String(val), x + bw/2, h - barH - 4);
+        }
+      }
+
+      // animate swap of two indices using positions from current array to targetArray
+      function animateSwap(i, j, oldArr, targetArr) {
+        return new Promise(resolve => {
+          const w = canvas.width, h = canvas.height;
+          const bw = w / oldArr.length;
+          const max = Math.max(...oldArr.concat(targetArr));
+          const valI = oldArr[i];
+          const valJ = oldArr[j];
+          let prev = performance.now();
+          let progress = 0;
+
+          function frame(now) {
+            const dt = now - prev; prev = now;
+            // dynamic duration read each frame (smaller value => faster animation)
+            // 交换操作的时间是比较操作的2倍，方便读者看清目的和步骤
+            const currentDuration = Math.max(50, Number(speedEl.value) * 2);
+            progress += dt / currentDuration;
+            const t = Math.min(1, progress);
+
+            ctx.clearRect(0,0,w,h);
+            ctx.font = Math.max(10, Math.floor(bw * 0.35)) + 'px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'bottom';
+
+            for (let k = 0; k < oldArr.length; k++) {
+              if (k === i || k === j) continue;
+              const v = oldArr[k];
+              const barH = (v / max) * (h * 0.9);
+              const x = k * bw;
+              // respect per-index sorted state to avoid flicker
+              ctx.fillStyle = (typeof sortedIndices !== 'undefined' && sortedIndices.has && sortedIndices.has(k)) ? '#2ecc71' : '#3498db';
+              ctx.fillRect(x, h - barH, Math.max(1, bw-1), barH);
+              ctx.fillStyle = '#111';
+              ctx.fillText(String(v), x + bw/2, h - barH - 4);
+            }
+
+            const xi = i * bw + (j - i) * bw * t;
+            const xj = j * bw + (i - j) * bw * t;
+
+            const barHi = (valI / max) * (h * 0.9);
+            const barHj = (valJ / max) * (h * 0.9);
+            ctx.fillStyle = '#e74c3c';
+            ctx.fillRect(xi, h - barHi, Math.max(1, bw-1), barHi);
+            ctx.fillStyle = '#111';
+            ctx.fillText(String(valI), xi + bw/2, h - barHi - 4);
+
+            ctx.fillStyle = '#e74c3c';
+            ctx.fillRect(xj, h - barHj, Math.max(1, bw-1), barHj);
+            ctx.fillStyle = '#111';
+            ctx.fillText(String(valJ), xj + bw/2, h - barHj - 4);
+
+            if (progress < 1) requestAnimationFrame(frame);
+            else resolve();
+          }
+
+          requestAnimationFrame(frame);
+        });
+      }
+
+      async function onStep(step) {
+        if (shouldStop) throw new Error('stopped');
+        await waitIfPaused();
+        if (shouldStop) throw new Error('stopped');
+
+        const [aIdx, bIdx] = step.indices || [null, null];
+        const order = step.order || 'asc';
+
+        if (step.type === 'compare') {
+          comparisons = step.comparisons || (comparisons+1);
+          updateStats();
+          // step description like "18 < 30 比较"
+          if (aIdx !== null && bIdx !== null && array[aIdx] !== undefined && array[bIdx] !== undefined) {
+            const aVal = array[aIdx];
+            const bVal = array[bIdx];
+            const rel = aVal < bVal ? '<' : (aVal > bVal ? '>' : '=');
+            stepDescEl.textContent = `步骤: ${aVal} ${rel} ${bVal} 比较`;
+            
+            // 添加比较目的说明
+            const algorithm = algoEl.value;
+            if (algorithm === 'bubble') {
+              if (order === 'asc') {
+                comparisonPurposeEl.textContent = `比较目的: 冒泡排序中，比较相邻两个元素，将较大的元素向后移动`;
+              } else {
+                comparisonPurposeEl.textContent = `比较目的: 冒泡排序中，比较相邻两个元素，将较小的元素向后移动`;
+              }
+            } else if (algorithm === 'selection') {
+              if (order === 'asc') {
+                comparisonPurposeEl.textContent = `比较目的: 选择排序中，寻找剩余元素中的最小值`;
+              } else {
+                comparisonPurposeEl.textContent = `比较目的: 选择排序中，寻找剩余元素中的最大值`;
+              }
+            }
+          }
+          draw({ indices: step.indices, type: 'compare' });
+          await delay(Number(speedEl.value));
+        } else if (step.type === 'swap') {
+          // 获取交换前的值（从当前数组中）
+          const aValBefore = aIdx !== null && array[aIdx] !== undefined ? array[aIdx] : null;
+          const bValBefore = bIdx !== null && array[bIdx] !== undefined ? array[bIdx] : null;
+          // 获取交换后的值（从step.array中）
+          const aValAfter = aIdx !== null && step.array && step.array[aIdx] !== undefined ? step.array[aIdx] : null;
+          const bValAfter = bIdx !== null && step.array && step.array[bIdx] !== undefined ? step.array[bIdx] : null;
+          
+          // step description shows pre-swap relation and reason
+          if (aValBefore !== null && bValBefore !== null) {
+            const rel = aValBefore < bValBefore ? '<' : (aValBefore > bValBefore ? '>' : '=');
+            let reason;
+            if (order === 'asc') {
+              reason = aValBefore > bValBefore ? `因为 ${aValBefore} > ${bValBefore}，需要交换` : `因为 ${aValBefore} < ${bValBefore}，需要交换`;
+            } else {
+              reason = aValBefore < bValBefore ? `因为 ${aValBefore} < ${bValBefore}，需要交换` : `因为 ${aValBefore} > ${bValBefore}，需要交换`;
+            }
+            stepDescEl.textContent = `步骤: ${aValBefore} ${rel} ${bValBefore} 交换 ${reason}`;
+            comparisonPurposeEl.textContent = `比较目的: 交换两个元素的位置，使数组更接近有序状态`;
+          }
+          // perform animated swap: preserve current array until animation completes
+          const [ia, jb] = step.indices;
+          const i = Math.min(ia, jb);
+          const j = Math.max(ia, jb);
+          const oldArr = array.slice(); // 交换前的数组
+          swaps = step.swaps || (swaps+1);
+          updateStats();
+          // animateSwap reads speedEl each frame for dynamic response
+          await animateSwap(i, j, oldArr, step.array || oldArr);
+          // 在动画完成后更新数组，确保排序算法能够正确进行
+          if (step.array) array = step.array.slice();
+          draw();
+        } else if (step.type === 'sorted') {
+          // mark specific index as sorted (green)
+          const idx = (step.indices && step.indices[0] != null) ? step.indices[0] : null;
+          if (idx !== null) sortedIndices.add(idx);
+          draw();
+        } else if (step.type === 'done') {
+          if (step.array) array = step.array.slice();
+          stepDescEl.textContent = '步骤: 完成';
+          if (order === 'asc') {
+            comparisonPurposeEl.textContent = '比较目的: 排序完成，所有元素已按从小到大顺序排列';
+          } else {
+            comparisonPurposeEl.textContent = '比较目的: 排序完成，所有元素已按从大到小顺序排列';
+          }
+          // mark all indices sorted
+          for (let k = 0; k < array.length; k++) sortedIndices.add(k);
+          sortedFlag = true;
+          draw();
+        }
+      }
+
+      startBtn.addEventListener('click', async ()=>{
+        if (running) return;
+        running = true; shouldStop = false; paused = false; pausePromise = null; pauseResolve = null;
+        // save original array so reset can restore it
+        originalArray = array.slice();
+        sortedFlag = false;
+        pauseBtn.textContent = '暂停';
+        disableControls(true);
+        try {
+          const alg = algoEl.value;
+          const order = orderEl.value;
+          let result;
+          if (alg === 'bubble') {
+            result = await bubbleSort(array, onStep, order);
+          } else {
+            result = await selectionSort(array, onStep, order);
+          }
+          // 使用排序算法返回的排序后的数组
+          array = result.sortedArray.slice();
+        } catch(e){ /* stopped or error */ }
+        disableControls(false); running = false; paused = false; shouldStop = false;
+      });
+
+      // pause / resume
+      pauseBtn.addEventListener('click', ()=>{
+        if (!running) return;
+        if (!paused) {
+          paused = true;
+          pausePromise = new Promise(resolve => { pauseResolve = resolve; });
+          pauseBtn.textContent = '继续';
+        } else {
+          paused = false;
+          if (pauseResolve) pauseResolve();
+          pausePromise = null; pauseResolve = null;
+          pauseBtn.textContent = '暂停';
+        }
+      });
+
+      resetBtn.addEventListener('click', ()=>{
+        // stop running algorithm and restore original array
+        shouldStop = true;
+        if (paused && pauseResolve) {
+          // resume to allow algorithm to exit
+          paused = false; pauseResolve(); pausePromise = null; pauseResolve = null; pauseBtn.textContent = '暂停';
+        }
+        running = false;
+        // reset stats and restore original array if available
+        comparisons = 0; swaps = 0; updateStats(); stepDescEl.textContent = '步骤: —'; comparisonPurposeEl.textContent = '比较目的: —';
+        if (originalArray) {
+          array = originalArray.slice();
+        } else {
+          array = Array.from({length: Number(sizeEl.value)}, ()=> Math.floor(Math.random()*100)+1);
+        }
+        sortedFlag = false;
+        draw();
+        disableControls(false);
+      });
+
+      shuffleBtn.addEventListener('click', ()=> generateArray(Number(sizeEl.value)));
+
+      sizeEl.addEventListener('input', ()=>{ sizeVal.textContent = sizeEl.value; });
+      speedEl.addEventListener('input', ()=>{ speedVal.textContent = speedEl.value; });
+      algoEl.addEventListener('change', ()=>{ generateArray(Number(sizeEl.value)); });
+      orderEl.addEventListener('change', ()=>{ generateArray(Number(sizeEl.value)); });
+
+      function disableControls(dis){
+        startBtn.disabled = dis; shuffleBtn.disabled = dis; algoEl.disabled = dis; sizeEl.disabled = dis; orderEl.disabled = dis;
+        // keep speed control enabled during run so user can adjust dynamically
+      }
+
+      // initial
+      sizeVal.textContent = sizeEl.value;
+      speedVal.textContent = speedEl.value;
+      generateArray(Number(sizeEl.value));
+      resizeCanvas();
+    })();
+  </script>
+</body>
+</html>
